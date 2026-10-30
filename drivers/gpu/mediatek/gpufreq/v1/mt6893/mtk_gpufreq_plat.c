@@ -38,7 +38,7 @@
 #include "upmu_common.h"
 #include "upmu_sw.h"
 #include "upmu_hw.h"
-#if 0 // Qoo #ifdef CONFIG_THERMAL
+#ifdef CONFIG_THERMAL
 #include "mtk_thermal.h"
 #endif
 #ifdef CONFIG_MTK_FREQ_HOPPING
@@ -1488,7 +1488,7 @@ unsigned int mt_gpufreq_get_leakage_mw(void)
 	int leak_power;
 #endif
 
-#if 0 // Qoo #ifdef CONFIG_THERMAL
+#ifdef CONFIG_THERMAL
 	temp = get_immediate_gpu_wrap() / 1000;
 #else
 	temp = 40;
@@ -3012,7 +3012,7 @@ static void __mt_update_gpufreqs_power_table(void)
 	unsigned int freq = 0;
 	unsigned int volt = 0;
 
-#if 0 // Qoo #ifdef CONFIG_THERMAL
+#ifdef CONFIG_THERMAL
 	temp = get_immediate_gpu_wrap() / 1000;
 #else
 	temp = 40;
@@ -3173,7 +3173,7 @@ static void __mt_gpufreq_setup_opp_power_table(int num)
 	if (g_power_table == NULL)
 		return;
 
-#if 0 // Qoo #ifdef CONFIG_THERMAL
+#ifdef CONFIG_THERMAL
 	temp = get_immediate_gpu_wrap() / 1000;
 #else
 	temp = 40;
@@ -3204,7 +3204,7 @@ static void __mt_gpufreq_setup_opp_power_table(int num)
 				g_power_table[i].gpufreq_power);
 	}
 
-#if 0 // #ifdef CONFIG_THERMAL
+#ifdef CONFIG_THERMAL
 	mtk_gpufreq_register(g_power_table, num);
 #endif
 }
