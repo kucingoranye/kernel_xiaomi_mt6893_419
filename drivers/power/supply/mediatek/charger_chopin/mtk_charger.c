@@ -5463,11 +5463,8 @@ int mtk_charger_get_prop_pd_verify_process(union power_supply_propval *val)
 
 int mtk_charger_set_prop_pd_verify_process(const union power_supply_propval *val)
 {
-	if (pinfo) {
+	if (pinfo)
 		pinfo->pd_verify_in_process = val->intval;
-	} else {
-		pinfo->pd_verify_in_process = 0;
-	}
 	return 0;
 }
 
