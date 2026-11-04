@@ -1254,8 +1254,10 @@ void charger_manager_set_prop_system_temp_level(int temp_level)
 	if (pinfo == NULL || pinfo->usb_psy == NULL || !is_psy_voter_available(pinfo))
 		return;
 
-	if (temp_level > pinfo->system_temp_level_max)
-		pinfo->system_temp_level = pinfo->system_temp_level_max;
+	if (pinfo->system_temp_level_max <= 0 || temp_level < 0)
+		pinfo->system_temp_level = 0;
+	else if (temp_level > pinfo->system_temp_level_max - 1)
+		pinfo->system_temp_level = pinfo->system_temp_level_max - 1;
 	else
 		pinfo->system_temp_level = temp_level;
 
