@@ -9003,3 +9003,10 @@ page_owner=on loop.max_part=7";
 #ifdef CONFIG_MTK_ENABLE_GENIEZONE
 #include "mediatek/trusty.dtsi"
 #endif
+
+&i2c0 {
+	xmusb350-charger@35 {
+		reg = <0x35>;
+		usb = <&ssusb>;
+	};
+};
