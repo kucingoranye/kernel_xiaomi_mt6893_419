@@ -589,6 +589,7 @@ enum apdo_max_power {
 
 #define WIRE_SUPER_POWER_MAX	50
 extern bool mtk_super_charge;
+static int last_quick_charge_type = -1;
 int get_quick_charge_type(struct mt_charger *mtk_chg)
 {
 	int i = 0, rc, chg_type;
@@ -616,15 +617,19 @@ int get_quick_charge_type(struct mt_charger *mtk_chg)
 			POWER_SUPPLY_PROP_STATUS, &pval);
 	if (rc < 0)
 		return -EINVAL;
-	if (pval.intval == POWER_SUPPLY_STATUS_DISCHARGING)
+	if (pval.intval == POWER_SUPPLY_STATUS_DISCHARGING) {
+		last_quick_charge_type = -1;
 		return 0;
+	}
 
 	rc = power_supply_get_property(battery_psy,
 			POWER_SUPPLY_PROP_TEMP, &pval);
 	if (rc < 0)
 		return -EINVAL;
-	if (pval.intval > 580)
+	if (pval.intval > 580) {
+		last_quick_charge_type = -1;
 		return QUICK_CHARGE_NORMAL;
+	}
 
 	if ((mtk_chg->usb_desc.type == POWER_SUPPLY_TYPE_USB_PD) && mtk_chg->cti->pd_verifed) {
 		power_max = mtk_chg->cti->apdo_max;
@@ -632,10 +637,25 @@ int get_quick_charge_type(struct mt_charger *mtk_chg)
 			quick_charge_type = QUICK_CHARGE_SUPER;
 		else
 			quick_charge_type = QUICK_CHARGE_TURBE;
-		power_supply_changed(bms_psy);
-		power_supply_changed(usb_psy);
+		/*
+		 * This runs from mt_usb_get_property(), i.e. also from the usb
+		 * psy's own uevent (power_supply_uevent reads every property).
+		 * Calling power_supply_changed(usb_psy) unconditionally here
+		 * re-queues usb->changed_work from inside itself: an endless
+		 * ~1 Hz uevent loop (bounded only by the MT6360 ADC reads in the
+		 * same uevent) that holds the "usb" wakeup source for the whole
+		 * PD-verified plug-in. Only notify when the reported type changes.
+		 */
+		if (quick_charge_type != last_quick_charge_type) {
+			last_quick_charge_type = quick_charge_type;
+			if (bms_psy)
+				power_supply_changed(bms_psy);
+			power_supply_changed(usb_psy);
+		}
 		return quick_charge_type;
 	}
+
+	last_quick_charge_type = -1;
 
 	rc = charger_dev_get_chg_type(mtk_chg->chg2_dev, &chg_type);
 	if (rc < 0)
