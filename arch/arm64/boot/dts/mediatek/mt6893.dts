@@ -8456,6 +8456,10 @@ loop.max_part=7";
 		compatible = "mediatek,touch";
 	};
 
+	gamekey: gamekey {
+		compatible = "xm,gamekey";
+	};
+
 	tcpc_pd: tcpc_pd {
 	};
 
