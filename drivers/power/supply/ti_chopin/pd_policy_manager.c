@@ -1968,6 +1968,19 @@ static void usb_psy_change_work(struct work_struct *work)
 			&& (pps_support == true)) {
 		usbpd_pps_non_verified_contact(pdpm, true);
 		pr_debug("this is commom pps TA.\n");
+	} else if (pdpm->pd_active && (pps_support == true)
+			&& (pd_auth_val.intval == 1)
+			&& pm_config.bat_curr_lp_lmt == NON_VERIFIED_PPS_FCC_MAX
+			&& pdpm->bat_curr_max > NON_VERIFIED_PPS_FCC_MAX) {
+		/*
+		 * batterysecret finished the Xiaomi PD authentication after
+		 * usbpd_pm_workfunc() already clamped this session to the
+		 * non-verified 4.8 A limit (third pass, ~6 s after contact).
+		 * Lift the clamp instead of keeping it until the next replug.
+		 */
+		pm_config.bat_curr_lp_lmt = pdpm->bat_curr_max;
+		pr_info("late pd authentication, bat_curr_lp_lmt restored to %d\n",
+			pm_config.bat_curr_lp_lmt);
 	} else if (pdpm->pd_active && (pps_support == false)) {
 		usbpd_pd_contact(pdpm, false);
 		if (is_client_vote_enabled_locked(pdpm->usb_icl_votable, USBIN_PM_SM_VOTER))
