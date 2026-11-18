@@ -663,6 +663,9 @@ struct mt_charger {
 	bool cool_mode;
 	bool battery_67w; /*use to distinguish 67w and 120w*/
 	enum charger_type chg_type;
+	/* chg_online/chg_type seen at suspend, see mt_charger_resume() */
+	bool susp_chg_online;
+	enum charger_type susp_chg_type;
 	//enum hvdcp_status	hvdcp_type;
 	struct charger_device *chg1_dev;
 	struct charger_device *chg2_dev;

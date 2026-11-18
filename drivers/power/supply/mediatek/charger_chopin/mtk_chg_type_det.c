@@ -1865,7 +1865,12 @@ static int mt_charger_remove(struct platform_device *pdev)
 #ifdef CONFIG_PM_SLEEP
 static int mt_charger_suspend(struct device *dev)
 {
-	/* struct mt_charger *mt_charger = dev_get_drvdata(dev); */
+	struct mt_charger *mt_charger = dev_get_drvdata(dev);
+
+	if (mt_charger) {
+		mt_charger->susp_chg_online = mt_charger->chg_online;
+		mt_charger->susp_chg_type = mt_charger->chg_type;
+	}
 	return 0;
 }
 
@@ -1878,6 +1883,23 @@ static int mt_charger_resume(struct device *dev)
 		pr_info("%s: get mt_charger failed\n", __func__);
 		return -ENODEV;
 	}
+
+	/*
+	 * Notifying all four psys on every resume makes each one run
+	 * power_supply_uevent(), which reads every property, including
+	 * slow MT6360 ADC channels (main current_now, usb connector_temp
+	 * take ~1.2 s each). Unplugged, that kept the "main"/"usb" wakeup
+	 * sources active for 0.5-1.4 s after every wakeup (43 of 43 resumes
+	 * in a 153 s idle window), and the health HAL re-read sysfs on top.
+	 * Plug and unplug are already notified from the charger-type path
+	 * (mt_charger_set_property / pd notifier), so while unplugged and
+	 * unchanged since suspend there is nothing new to report.
+	 */
+	if (!mt_charger->chg_online &&
+	    mt_charger->chg_type == CHARGER_UNKNOWN &&
+	    mt_charger->susp_chg_online == mt_charger->chg_online &&
+	    mt_charger->susp_chg_type == mt_charger->chg_type)
+		return 0;
 
 	power_supply_changed(mt_charger->chg_psy);
 	power_supply_changed(mt_charger->ac_psy);
