@@ -14,6 +14,8 @@
 
 int ssusb_host_init(struct ssusb_mtk *ssusb, struct device_node *parent_dn);
 void ssusb_host_exit(struct ssusb_mtk *ssusb);
+int ssusb_xhci_populate(struct ssusb_mtk *ssusb, struct device_node *parent_dn);
+void ssusb_xhci_depopulate(struct ssusb_mtk *ssusb);
 int ssusb_wakeup_of_property_parse(struct ssusb_mtk *ssusb,
 				struct device_node *dn);
 int ssusb_host_enable(struct ssusb_mtk *ssusb);
@@ -30,6 +32,15 @@ static inline int ssusb_host_init(struct ssusb_mtk *ssusb,
 }
 
 static inline void ssusb_host_exit(struct ssusb_mtk *ssusb)
+{}
+
+static inline int ssusb_xhci_populate(struct ssusb_mtk *ssusb,
+				      struct device_node *parent_dn)
+{
+	return 0;
+}
+
+static inline void ssusb_xhci_depopulate(struct ssusb_mtk *ssusb)
 {}
 
 static inline int ssusb_wakeup_of_property_parse(

@@ -26,6 +26,7 @@
 struct mtu3;
 struct mtu3_ep;
 struct mtu3_request;
+struct platform_device;
 
 #include "mtu3_hw_regs.h"
 #include "mtu3_qmu.h"
@@ -330,6 +331,8 @@ struct ssusb_mtk {
 #if defined(CONFIG_AGATE_CHARGER) || defined(CONFIG_CHOPIN_CHARGER)
 	struct charger_device *chg5_dev;
 #endif
+	struct platform_device *xhci_pdev;
+	struct device_link *xhci_link;
 };
 
 /**

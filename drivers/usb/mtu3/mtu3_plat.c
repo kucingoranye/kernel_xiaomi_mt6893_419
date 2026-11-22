@@ -493,6 +493,7 @@ static int mtu3_probe(struct platform_device *pdev)
 	pm_runtime_enable(dev);
 	pm_runtime_get_sync(dev);
 	device_enable_async_suspend(dev);
+	device_init_wakeup(dev, true);
 
 	ret = ssusb_rscs_init(ssusb);
 	if (ret)
@@ -559,6 +560,7 @@ gadget_exit:
 comm_exit:
 	ssusb_rscs_exit(ssusb);
 comm_init_err:
+	device_init_wakeup(dev, false);
 	pm_runtime_put_sync(dev);
 	pm_runtime_disable(dev);
 	ssusb_debugfs_remove_root(ssusb);
@@ -587,6 +589,7 @@ static int mtu3_remove(struct platform_device *pdev)
 	}
 
 	ssusb_rscs_exit(ssusb);
+	device_init_wakeup(&pdev->dev, false);
 	pm_runtime_put_sync(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
 	ssusb_debugfs_remove_root(ssusb);

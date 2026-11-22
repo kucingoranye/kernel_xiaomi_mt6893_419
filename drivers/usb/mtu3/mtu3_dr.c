@@ -207,11 +207,14 @@ static void ssusb_set_mailbox(struct otg_switch_mtk *otg_sx,
 		switch_port_to_host(ssusb);
 		ssusb_set_vbus(otg_sx, 1);
 		ssusb_set_noise_still_tr(ssusb);
+		/* avoid s2idle PHY power-off while USB host is active */
+		pm_stay_awake(ssusb->dev);
 		ssusb->is_host = true;
 		otg_sx->sw_state |= MTU3_SW_ID_GROUND;
 		break;
 	case MTU3_ID_FLOAT:
 		ssusb->is_host = false;
+		pm_relax(ssusb->dev);
 		ssusb_set_vbus(otg_sx, 0);
 		switch_port_to_device(ssusb);
 		otg_sx->sw_state &= ~MTU3_SW_ID_GROUND;
@@ -501,8 +504,7 @@ static int ssusb_role_sw_set(struct device *dev, enum usb_role role)
 				ssusb_ip_sw_reset(ssusb);
 				ssusb_host_enable(ssusb);
 				/* register host driver */
-				of_platform_populate(dev->of_node,
-						NULL, NULL, dev);
+				ssusb_xhci_populate(ssusb, dev->of_node);
 			}
 			ssusb_set_force_mode(ssusb, MTU3_DR_FORCE_HOST);
 			ssusb_set_mailbox(otg_sx, MTU3_ID_GROUND);
@@ -519,7 +521,7 @@ static int ssusb_role_sw_set(struct device *dev, enum usb_role role)
 			ssusb_set_force_mode(ssusb, MTU3_DR_FORCE_DEVICE);
 			if (ssusb->clk_mgr) {
 				/* unregister host driver */
-				of_platform_depopulate(dev);
+				ssusb_xhci_depopulate(ssusb);
 				ssusb_set_mailbox(otg_sx, MTU3_ID_FLOAT);
 				ssusb_ip_sleep(ssusb);
 				ssusb_phy_power_off(ssusb);

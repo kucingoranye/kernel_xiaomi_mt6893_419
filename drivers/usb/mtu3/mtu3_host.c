@@ -13,6 +13,7 @@
 #include <linux/kernel.h>
 #include <linux/mfd/syscon.h>
 #include <linux/of_device.h>
+#include <linux/of_platform.h>
 #include <linux/regmap.h>
 
 #include "mtu3.h"
@@ -229,6 +230,49 @@ static void ssusb_host_cleanup(struct ssusb_mtk *ssusb)
 	ssusb_host_disable(ssusb, false);
 }
 
+int ssusb_xhci_populate(struct ssusb_mtk *ssusb, struct device_node *parent_dn)
+{
+	struct device_node *xhci_dn;
+	struct platform_device *pdev;
+
+	if (ssusb->xhci_pdev)
+		return 0;
+
+	xhci_dn = of_get_compatible_child(parent_dn, "mediatek,mtk-xhci");
+	if (!xhci_dn)
+		return of_platform_populate(parent_dn, NULL, NULL, ssusb->dev);
+
+	/*
+	 * Register xHCI directly on the platform bus as "usb_xhci" so its
+	 * sysfs path (/devices/platform/usb_xhci) matches Chopin's stock
+	 * /vendor/etc/fstab.mt6893 while keeping ssusb named "usb0" for UDC.
+	 */
+	pdev = of_platform_device_create(xhci_dn, "usb_xhci", NULL);
+	of_node_put(xhci_dn);
+	if (!pdev)
+		return -ENODEV;
+
+	ssusb->xhci_pdev = pdev;
+	ssusb->xhci_link = device_link_add(&pdev->dev, ssusb->dev,
+					   DL_FLAG_STATELESS);
+	return 0;
+}
+
+void ssusb_xhci_depopulate(struct ssusb_mtk *ssusb)
+{
+	if (ssusb->xhci_link) {
+		device_link_del(ssusb->xhci_link);
+		ssusb->xhci_link = NULL;
+	}
+
+	if (ssusb->xhci_pdev) {
+		of_platform_device_destroy(&ssusb->xhci_pdev->dev, NULL);
+		ssusb->xhci_pdev = NULL;
+	} else {
+		of_platform_depopulate(ssusb->dev);
+	}
+}
+
 /*
  * If host supports multiple ports, the VBUSes(5V) of ports except port0
  * which supports OTG are better to be enabled by default in DTS.
@@ -242,7 +286,7 @@ int ssusb_host_init(struct ssusb_mtk *ssusb, struct device_node *parent_dn)
 
 	ssusb_host_setup(ssusb);
 
-	ret = of_platform_populate(parent_dn, NULL, NULL, parent_dev);
+	ret = ssusb_xhci_populate(ssusb, parent_dn);
 	if (ret) {
 		dev_dbg(parent_dev, "failed to create child devices at %pOF\n",
 				parent_dn);
@@ -256,6 +300,6 @@ int ssusb_host_init(struct ssusb_mtk *ssusb, struct device_node *parent_dn)
 
 void ssusb_host_exit(struct ssusb_mtk *ssusb)
 {
-	of_platform_depopulate(ssusb->dev);
+	ssusb_xhci_depopulate(ssusb);
 	ssusb_host_cleanup(ssusb);
 }
