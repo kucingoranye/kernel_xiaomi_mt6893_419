@@ -1233,22 +1233,35 @@ retry:
 
 #if defined(CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM) && defined(CONFIG_MTK_GZ_KREE)
 		if (reg->flags & KBASE_REG_PROTECTED) {
-			u32 sec_handle = sg_dma_address(s);
-			struct dma_buf *dma_buf = reg->gpu_alloc->imported.umm.dma_buf;
 			enum TRUSTED_MEM_REQ_TYPE sec_mem_type =
-				ion_get_trust_mem_type(dma_buf);
+				(enum TRUSTED_MEM_REQ_TYPE)-1;
+			struct dma_buf *dma_buf =
+				reg->gpu_alloc->imported.umm.dma_buf;
 
-			trusted_mem_api_query_pa(
-				sec_mem_type, 0, 0, NULL, &sec_handle, NULL, 0, 0, &phy_addr);
+#if IS_ENABLED(CONFIG_MTK_IOMMU_V2)
+			if (alloc->imported.umm.ion_handle)
+				sec_mem_type = ion_get_trust_mem_type(dma_buf);
+#else
+			sec_mem_type = ion_get_trust_mem_type(dma_buf);
+#endif
+			if ((int)sec_mem_type >= 0) {
+				u32 sec_handle = sg_dma_address(s);
 
-			if (phy_addr == 0) {
-				dev_warn(kctx->kbdev->dev,
-					"can't get PA: sec_mem_type=%d, sec_handle=%llx, phy_addr=%llx\n",
-					sec_mem_type,
-					(unsigned long long)sec_handle,
-					(unsigned long long)phy_addr);
-				err = -EINVAL;
-				goto err_unmap_attachment;
+				trusted_mem_api_query_pa(
+					sec_mem_type, 0, 0, NULL, &sec_handle,
+					NULL, 0, 0, &phy_addr);
+
+				if (phy_addr == 0) {
+					dev_warn(kctx->kbdev->dev,
+						"can't get PA: sec_mem_type=%d, sec_handle=%llx, phy_addr=%llx\n",
+						sec_mem_type,
+						(unsigned long long)sec_handle,
+						(unsigned long long)phy_addr);
+					err = -EINVAL;
+					goto err_unmap_attachment;
+				}
+			} else {
+				phy_addr = sg_phys(s);
 			}
 		} else
 #endif
@@ -1287,7 +1300,11 @@ retry:
 	return 0;
 
 err_unmap_attachment:
-	kbase_mem_umm_unmap_attachment(kctx, alloc);
+	dma_buf_unmap_attachment(alloc->imported.umm.dma_attachment,
+				 alloc->imported.umm.sgt, DMA_BIDIRECTIONAL);
+	alloc->imported.umm.sgt = NULL;
+	memset(alloc->pages, 0xff, sizeof(*alloc->pages) * count);
+	alloc->nents = 0;
 
 	return err;
 }
