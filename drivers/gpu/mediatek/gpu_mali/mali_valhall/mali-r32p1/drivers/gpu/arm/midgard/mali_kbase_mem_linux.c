@@ -50,6 +50,7 @@
 
 #if IS_ENABLED(CONFIG_MTK_IOMMU_V2)
 #include <asm/cacheflush.h>
+#include <ion_priv.h>
 static DEFINE_MUTEX(ion_config_lock);
 #endif
 
@@ -1183,28 +1184,30 @@ static int kbase_mem_umm_map_attachment(struct kbase_context *kctx,
 	WARN_ON_ONCE(alloc->imported.umm.sgt);
 
 #if IS_ENABLED(CONFIG_MTK_IOMMU_V2)
-	mutex_lock(&ion_config_lock);
+	if (alloc->imported.umm.ion_handle) {
+		mutex_lock(&ion_config_lock);
 
-	mm_data.mm_cmd = ION_MM_CONFIG_BUFFER;
-	mm_data.config_buffer_param.kernel_handle =
-			alloc->imported.umm.ion_handle;
-	mm_data.config_buffer_param.module_id = M4U_PORT_GPU;
-	mm_data.config_buffer_param.security = 0;
-	mm_data.config_buffer_param.coherent = 0;
+		mm_data.mm_cmd = ION_MM_CONFIG_BUFFER;
+		mm_data.config_buffer_param.kernel_handle =
+				alloc->imported.umm.ion_handle;
+		mm_data.config_buffer_param.module_id = M4U_PORT_GPU;
+		mm_data.config_buffer_param.security = 0;
+		mm_data.config_buffer_param.coherent = 0;
 
 retry:
-	err = ion_kernel_ioctl(kctx->kbdev->client,
-			ION_CMD_MULTIMEDIA, (unsigned long)&mm_data);
+		err = ion_kernel_ioctl(kctx->kbdev->client,
+				ION_CMD_MULTIMEDIA, (unsigned long)&mm_data);
 
-	if (err == -ION_ERROR_CONFIG_CONFLICT && retry_cnt < 1000) {
-		retry_cnt++;
-		goto retry;
-	} else if (err) {
-		dev_warn(kctx->kbdev->dev,
-				"fail to config ion buffer, err=%d, retry_cnt %d\n",
-				err, retry_cnt);
-		mutex_unlock(&ion_config_lock);
-		return -EINVAL;
+		if (err == -ION_ERROR_CONFIG_CONFLICT && retry_cnt < 1000) {
+			retry_cnt++;
+			goto retry;
+		} else if (err) {
+			dev_warn(kctx->kbdev->dev,
+					"fail to config ion buffer, err=%d, retry_cnt %d\n",
+					err, retry_cnt);
+			mutex_unlock(&ion_config_lock);
+			return -EINVAL;
+		}
 	}
 #endif
 
@@ -1212,7 +1215,8 @@ retry:
 			DMA_BIDIRECTIONAL);
 
 #if IS_ENABLED(CONFIG_MTK_IOMMU_V2)
-	mutex_unlock(&ion_config_lock);
+	if (alloc->imported.umm.ion_handle)
+		mutex_unlock(&ion_config_lock);
 #endif
 
 	if (IS_ERR_OR_NULL(sgt))
@@ -1518,13 +1522,25 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx,
 	if (IS_ERR_OR_NULL(reg->gpu_alloc))
 		goto no_alloc;
 
+	/* No pages to map yet */
+	reg->gpu_alloc->nents = 0;
+	reg->gpu_alloc->type = KBASE_MEM_TYPE_IMPORTED_UMM;
+	reg->gpu_alloc->imported.umm.sgt = NULL;
+	reg->gpu_alloc->imported.umm.dma_buf = dma_buf;
+	reg->gpu_alloc->imported.umm.dma_attachment = dma_attachment;
+	reg->gpu_alloc->imported.umm.current_mapping_usage_count = 0;
+	reg->gpu_alloc->imported.umm.need_sync = need_sync;
+	reg->gpu_alloc->imported.umm.kctx = kctx;
+#if IS_ENABLED(CONFIG_MTK_IOMMU_V2)
+	reg->gpu_alloc->imported.umm.ion_client = NULL;
+	reg->gpu_alloc->imported.umm.ion_handle = NULL;
+#endif
+	reg->extension = 0;
+
 	reg->cpu_alloc = kbase_mem_phy_alloc_get(reg->gpu_alloc);
 
 	if (kbase_update_region_flags(kctx, reg, *flags) != 0)
 		goto error_out;
-
-	/* No pages to map yet */
-	reg->gpu_alloc->nents = 0;
 
 	reg->flags &= ~KBASE_REG_FREE;
 	reg->flags |= KBASE_REG_GPU_NX;	/* UMM is always No eXecute */
@@ -1536,52 +1552,40 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx,
 	if (padding)
 		reg->flags |= KBASE_REG_IMPORT_PAD;
 
-	reg->gpu_alloc->type = KBASE_MEM_TYPE_IMPORTED_UMM;
-	reg->gpu_alloc->imported.umm.sgt = NULL;
-	reg->gpu_alloc->imported.umm.dma_buf = dma_buf;
-	reg->gpu_alloc->imported.umm.dma_attachment = dma_attachment;
-	reg->gpu_alloc->imported.umm.current_mapping_usage_count = 0;
-	reg->gpu_alloc->imported.umm.need_sync = need_sync;
-	reg->gpu_alloc->imported.umm.kctx = kctx;
-	reg->extension = 0;
-
 #if IS_ENABLED(CONFIG_MTK_IOMMU_V2)
-	/* 64-bit address range is the max */
-	if (*va_pages > (U64_MAX / PAGE_SIZE))
-		return NULL;
+	if (kctx->kbdev->client != NULL) {
+		ion_handle = ion_import_dma_buf(kctx->kbdev->client, dma_buf);
+		if (!IS_ERR_OR_NULL(ion_handle)) {
+			struct ion_buffer *ion_buf = ion_handle->buffer;
+			int heap_type = (ion_buf && ion_buf->heap) ?
+				(int)ion_buf->heap->type : -1;
 
-	if (kctx->kbdev->client == NULL) {
-		dev_warn(kctx->kbdev->dev, "invalid ion client!\n");
-		return NULL;
+			if (heap_type == ION_HEAP_TYPE_MULTIMEDIA ||
+			    heap_type == ION_HEAP_TYPE_FB ||
+			    heap_type == ION_HEAP_TYPE_MULTIMEDIA_SEC) {
+				reg->gpu_alloc->imported.umm.ion_client =
+					kctx->kbdev->client;
+				reg->gpu_alloc->imported.umm.ion_handle =
+					ion_handle;
+			} else {
+				ion_free(kctx->kbdev->client, ion_handle);
+			}
+		}
 	}
-
-	ion_handle = ion_import_dma_buf(kctx->kbdev->client, dma_buf);
-
-	if (IS_ERR(ion_handle)) {
-		dev_warn(kctx->kbdev->dev, "import ion handle failed!\n");
-		return NULL;
-	}
-
-	reg->gpu_alloc->imported.umm.ion_client = kctx->kbdev->client;
-	reg->gpu_alloc->imported.umm.ion_handle = ion_handle;
 #endif
 
 	if (!IS_ENABLED(CONFIG_MALI_DMA_BUF_MAP_ON_DEMAND)) {
 		int err;
 
-		reg->gpu_alloc->imported.umm.current_mapping_usage_count = 1;
-
 		err = kbase_mem_umm_map_attachment(kctx, reg);
 		if (err) {
-#if IS_ENABLED(CONFIG_MTK_IOMMU_V2)
-			ion_free(kctx->kbdev->client, ion_handle);
-			ion_handle = NULL;
-#endif
 			dev_warn(kctx->kbdev->dev,
 				 "Failed to map dma-buf %pK on GPU: %d\n",
 				 dma_buf, err);
 			goto error_out;
 		}
+
+		reg->gpu_alloc->imported.umm.current_mapping_usage_count = 1;
 
 		*flags |= KBASE_MEM_IMPORT_HAVE_PAGES;
 	}
@@ -1591,8 +1595,14 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx,
 error_out:
 	kbase_mem_phy_alloc_put(reg->gpu_alloc);
 	kbase_mem_phy_alloc_put(reg->cpu_alloc);
+	kfree(reg);
+
+	return NULL;
+
 no_alloc:
 	kfree(reg);
+	dma_buf_detach(dma_buf, dma_attachment);
+	dma_buf_put(dma_buf);
 
 	return NULL;
 }
