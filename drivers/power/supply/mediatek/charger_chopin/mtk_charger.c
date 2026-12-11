@@ -5008,6 +5008,7 @@ void notify_adapter_event(enum adapter_type type, enum adapter_event evt,
 			pval.intval = POWER_SUPPLY_PD_INACTIVE;
 			power_supply_set_property(pinfo->usb_psy,
 					POWER_SUPPLY_PROP_PD_ACTIVE, &pval);
+			power_supply_changed(pinfo->usb_psy);
 			/* reset PE40 */
 			break;
 

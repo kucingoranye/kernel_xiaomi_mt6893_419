@@ -1867,29 +1867,6 @@ static void usbpd_pps_non_verified_contact(struct usbpd_pm *pdpm, bool connected
 	}
 }
 
-static void cp_psy_change_work(struct work_struct *work)
-{
-	struct usbpd_pm *pdpm = container_of(work, struct usbpd_pm,
-					cp_psy_change_work);
-	pr_debug("%s enter.\n", __func__);
-#if 0
-	union power_supply_propval val = {0,};
-	bool ac_pres = pdpm->cp.vbus_pres;
-	int ret;
-
-	if (!pdpm->cp_psy)
-		return;
-
-	ret = power_supply_get_property(pdpm->cp_psy, POWER_SUPPLY_PROP_TI_VBUS_PRESENT, &val);
-	if (!ret)
-		pdpm->cp.vbus_pres = val.intval;
-
-	if (!ac_pres && pdpm->cp.vbus_pres)
-		schedule_delayed_work(&pdpm->pm_work, 0);
-#endif
-	pdpm->psy_change_running = false;
-}
-
 static void usb_psy_change_work(struct work_struct *work)
 {
 	struct usbpd_pm *pdpm = container_of(work, struct usbpd_pm,
@@ -1897,11 +1874,36 @@ static void usb_psy_change_work(struct work_struct *work)
 	union power_supply_propval val = {0,};
 	union power_supply_propval pd_auth_val = {0,};
 	struct pps_cap_bq cap;
-	int ret = 0;
-	int pd_type = 0;
-	bool pps_support = false;
+	int ret, pd_type;
+	bool pps_support;
 
 	pr_debug("%s enter.\n", __func__);
+
+	if (!is_psy_voter_available(pdpm))
+		return;
+
+	ret = power_supply_get_property(pdpm->usb_psy,
+					POWER_SUPPLY_PROP_PD_TYPE, &val);
+	if (ret) {
+		pr_err("Failed to read pd type!\n");
+		return;
+	}
+	pd_type = val.intval;
+	pps_support = pd_type == POWER_SUPPLY_PD_APDO;
+
+	/* VBUS may already be gone when a lost PPS contract is reported. */
+	if (pdpm->pd_active && !pps_support) {
+		usbpd_pd_contact(pdpm, false);
+		if (is_client_vote_enabled_locked(pdpm->usb_icl_votable,
+						  USBIN_PM_SM_VOTER))
+			vote(pdpm->usb_icl_votable, USBIN_PM_SM_VOTER, false, 0);
+		if (is_client_vote_enabled_locked(pdpm->fcc_votable,
+						  FCC_PM_FC2_CHARGE_ALGO_VOTER))
+			vote(pdpm->fcc_votable, FCC_PM_FC2_CHARGE_ALGO_VOTER,
+			     false, 0);
+		pr_debug("PPS contract lost.\n");
+		return;
+	}
 
 	/*
 	 * Sample VBUS presence here rather than in the notifier callback.
@@ -1916,45 +1918,26 @@ static void usb_psy_change_work(struct work_struct *work)
 
 	charger_dev_get_vbus_present(pdpm->ch3_dev, &pdpm->cp.vbus_pres);
 	if (!pdpm->cp.vbus_pres)
-		goto out;
-
-	if (!is_psy_voter_available(pdpm))
-		goto out;
+		return;
 
 	ret = power_supply_get_property(pdpm->usb_psy,
 			POWER_SUPPLY_PROP_TYPEC_POWER_ROLE, &val);
 	if (ret) {
 		pr_err("Failed to read typec power role\n");
-		goto out;
+		return;
 	}
 
 	pr_debug("%s power role is %d.\n", __func__, val.intval);
 	if (val.intval != 1 &&
 			val.intval != 3 &&
 			val.intval != 5)
-		goto out;
-
-	ret = power_supply_get_property(pdpm->usb_psy,
-					POWER_SUPPLY_PROP_PD_TYPE, &val);
-	if (ret) {
-		pr_err("Failed to read pd type!\n");
-		goto out;
-	}
-	pd_type = val.intval;
-
-	if (pd_type == POWER_SUPPLY_PD_APDO) {
-		pps_support = true;
-		pr_debug("pps support.\n");
-	} else {
-		pps_support = false;
-		pr_debug("pps unsupport.\n");
-	}
+		return;
 
 	ret = power_supply_get_property(pdpm->usb_psy,
 				POWER_SUPPLY_PROP_PD_AUTHENTICATION, &pd_auth_val);
 	if (ret) {
-		pr_err("Failed to read typec power role\n");
-		goto out;
+		pr_err("Failed to read PD authentication\n");
+		return;
 	}
 
 	pr_debug("%s pd_auth_val.intval is %d.\n", __func__, pd_auth_val.intval);
@@ -1981,13 +1964,6 @@ static void usb_psy_change_work(struct work_struct *work)
 		pm_config.bat_curr_lp_lmt = pdpm->bat_curr_max;
 		pr_info("late pd authentication, bat_curr_lp_lmt restored to %d\n",
 			pm_config.bat_curr_lp_lmt);
-	} else if (pdpm->pd_active && (pps_support == false)) {
-		usbpd_pd_contact(pdpm, false);
-		if (is_client_vote_enabled_locked(pdpm->usb_icl_votable, USBIN_PM_SM_VOTER))
-			vote(pdpm->usb_icl_votable, USBIN_PM_SM_VOTER, false, 0);
-		if (is_client_vote_enabled_locked(pdpm->fcc_votable, FCC_PM_FC2_CHARGE_ALGO_VOTER))
-			vote(pdpm->fcc_votable, FCC_PM_FC2_CHARGE_ALGO_VOTER, false, 0);
-		pr_debug("this is commom pd TA.\n");
 	} else if (!pdpm->pd_active && (pps_support == false) &&
 			(pd_type != POWER_SUPPLY_PD_NONE) && (pd_auth_val.intval == 0)) {
 		adapter_get_cap_bq(&cap);
@@ -2005,8 +1981,6 @@ static void usb_psy_change_work(struct work_struct *work)
 		}
 		pr_debug("this is pd2.0 TA.\n");
 	}
-out:
-	pdpm->psy_change_running = false;
 }
 
 static int usbpd_psy_notifier_cb(struct notifier_block *nb,
@@ -2014,7 +1988,6 @@ static int usbpd_psy_notifier_cb(struct notifier_block *nb,
 {
 	struct usbpd_pm *pdpm = container_of(nb, struct usbpd_pm, nb);
 	struct power_supply *psy = data;
-	unsigned long flags;
 
 	if (event != PSY_EVENT_PROP_CHANGED)
 		return NOTIFY_OK;
@@ -2027,18 +2000,9 @@ static int usbpd_psy_notifier_cb(struct notifier_block *nb,
 	if (!pdpm->cp_psy || !pdpm->usb_psy)
 		return NOTIFY_OK;
 
-	if (psy == pdpm->cp_psy || psy == pdpm->usb_psy) {
-		spin_lock_irqsave(&pdpm->psy_change_lock, flags);
-		if (!pdpm->psy_change_running) {
-			pdpm->psy_change_running = true;
-			pr_debug("%s psy_change is running\n", __func__);
-			if (psy == pdpm->cp_psy)
-				schedule_work(&pdpm->cp_psy_change_work);
-			else
-				schedule_work(&pdpm->usb_psy_change_work);
-		}
-		spin_unlock_irqrestore(&pdpm->psy_change_lock, flags);
-	}
+	/* Requeue USB changes that arrive while the worker is running. */
+	if (psy == pdpm->usb_psy)
+		schedule_work(&pdpm->usb_psy_change_work);
 
 	return NOTIFY_OK;
 }
@@ -2132,8 +2096,6 @@ static int usbpd_pm_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, pdpm);
 
-	spin_lock_init(&pdpm->psy_change_lock);
-
 	usbpd_check_cp_psy(pdpm);
 	usbpd_check_cp_sec_psy(pdpm);
 	usbpd_check_usb_psy(pdpm);
@@ -2144,7 +2106,6 @@ static int usbpd_pm_probe(struct platform_device *pdev)
 		pr_err("%s: get charger consumer device failed\n", __func__);
 		return -ENODEV;
 	}
-	INIT_WORK(&pdpm->cp_psy_change_work, cp_psy_change_work);
 	INIT_WORK(&pdpm->usb_psy_change_work, usb_psy_change_work);
 	INIT_DELAYED_WORK(&pdpm->pm_work, usbpd_pm_workfunc);
 	INIT_DELAYED_WORK(&pdpm->thermal_level_smooth, usbpd_thermal_level_smooth_work);
@@ -2160,7 +2121,6 @@ static int usbpd_pm_remove(struct platform_device *pdev)
 {
 	power_supply_unreg_notifier(&__pdpm->nb);
 	cancel_delayed_work(&__pdpm->pm_work);
-	cancel_work_sync(&__pdpm->cp_psy_change_work);
 	cancel_work_sync(&__pdpm->usb_psy_change_work);
 	cancel_delayed_work(&__pdpm->thermal_level_smooth);
 

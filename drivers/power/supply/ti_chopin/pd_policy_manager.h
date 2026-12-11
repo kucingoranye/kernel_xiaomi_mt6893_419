@@ -254,10 +254,7 @@ struct usbpd_pm {
 
 	struct notifier_block nb;
 
-	bool   psy_change_running;
-	struct work_struct cp_psy_change_work;
 	struct work_struct usb_psy_change_work;
-	spinlock_t psy_change_lock;
 
 	struct power_supply *cp_psy;
 	struct power_supply *cp_sec_psy;
