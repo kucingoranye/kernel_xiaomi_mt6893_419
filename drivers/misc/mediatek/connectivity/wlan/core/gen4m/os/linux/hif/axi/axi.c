@@ -451,6 +451,15 @@ static int axiDmaSetup(struct platform_device *pdev,
 	if (ret)
 		goto exit;
 	ret = of_reserved_mem_device_init(&pdev->dev);
+	/*
+	 * of_platform_device_create_pdata() already assigns memory-region 0
+	 * to the device, so the pool is in place and -EBUSY means the same
+	 * region was requested again.
+	 */
+	if (ret == -EBUSY && pdev->dev.dma_mem) {
+		DBGLOG(INIT, INFO, "reserved memory already assigned\n");
+		ret = 0;
+	}
 	if (ret) {
 		DBGLOG(INIT, ERROR, "of_reserved_mem_device_init failed(%d).\n",
 				ret);
