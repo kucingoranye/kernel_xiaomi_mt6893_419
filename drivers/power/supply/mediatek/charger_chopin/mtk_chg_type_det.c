@@ -1832,13 +1832,17 @@ static int mt_charger_probe(struct platform_device *pdev)
 err_get_tcpc_dev:
 	devm_kfree(&pdev->dev, cti);
 err_no_mem:
-	power_supply_unregister(mt_chg->usb_psy);
+	if (!IS_ERR_OR_NULL(mt_chg->usb_psy))
+		power_supply_unregister(mt_chg->usb_psy);
 err_usb_psy:
-	power_supply_unregister(mt_chg->ac_psy);
+	if (!IS_ERR_OR_NULL(mt_chg->ac_psy))
+		power_supply_unregister(mt_chg->ac_psy);
 err_main_psy:
-	power_supply_unregister(mt_chg->main_psy);
+	if (!IS_ERR_OR_NULL(mt_chg->main_psy))
+		power_supply_unregister(mt_chg->main_psy);
 err_ac_psy:
-	power_supply_unregister(mt_chg->chg_psy);
+	if (!IS_ERR_OR_NULL(mt_chg->chg_psy))
+		power_supply_unregister(mt_chg->chg_psy);
 	return ret;
 }
 
