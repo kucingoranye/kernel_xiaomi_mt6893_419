@@ -283,7 +283,7 @@ void mtk_drm_gem_free_object(struct drm_gem_object *obj)
 	if (mtk_gem->handle && priv->client)
 		mtk_drm_gem_ion_free_handle(priv->client, mtk_gem->handle,
 				__func__, __LINE__);
-	else if (!mtk_gem->is_dumb)
+	else if (!mtk_gem->is_dumb && !mtk_gem->sg)
 		DDPPR_ERR("invaild ion handle or client\n");
 #endif
 
@@ -411,6 +411,9 @@ struct ion_handle *mtk_gem_ion_import_dma_buf(struct ion_client *client,
 		   line);
 	DRM_MMP_EVENT_START(ion_import_dma, (unsigned long)client, line);
 	handle = ion_import_dma_buf(client, dmabuf);
+	/* non-ION dma-bufs (e.g. dma-heap) yield ERR_PTR: don't deref it */
+	if (IS_ERR(handle))
+		return handle;
 
 	DRM_MMP_EVENT_END(ion_import_dma, (unsigned long)handle->buffer,
 			(unsigned long)dmabuf);
@@ -567,9 +570,13 @@ mtk_gem_prime_import(struct drm_device *dev, struct dma_buf *dma_buf)
 	handle = mtk_gem_ion_import_dma_buf(client, dma_buf,
 			__func__, __LINE__);
 	if (IS_ERR(handle)) {
-		DDPPR_ERR("ion import failed, client:0x%p, dmabuf:0x%p\n",
-				client, dma_buf);
-		return ERR_PTR(-EINVAL);
+		/*
+		 * Only ION dma-bufs have an ion handle. Buffers from other
+		 * exporters (dma-heap system) are still valid for DRM, and the
+		 * handle is only kept to be freed with the gem object.
+		 */
+		DDPDBG("no ion handle for dmabuf:0x%p\n", dma_buf);
+		handle = NULL;
 	}
 
 #endif
